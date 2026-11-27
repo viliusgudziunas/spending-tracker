@@ -26,6 +26,10 @@ class InvalidPlanLinePositionError(Exception):
     pass
 
 
+class ArchivedPlanLineDefaultError(Exception):
+    pass
+
+
 class ReportNotFoundError(Exception):
     pass
 

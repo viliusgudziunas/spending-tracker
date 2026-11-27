@@ -1,15 +1,15 @@
 import { useState } from "react";
 
-import { type PlanGridSection, type PlanLine } from "@/clients/backendClient/responseParsers";
+import { type PlanGridLine, type PlanGridSection, type PlanLine } from "@/clients/backendClient/responseParsers";
 import {
+    useArchivePlanLineMutation,
     useCreatePlanLineMutation,
-    useDeletePlanLineMutation,
     useIsPlanSectionSaving,
     useMovePlanLineMutation,
 } from "@/hooks/usePlanQueries";
 
 import CreatePlanLineForm from "./CreatePlanLineForm";
-import PlanLineRow from "./PlanLineRow";
+import PlanLineRow, { ArchivedPlanLineRow } from "./PlanLineRow";
 
 const EUR_FORMAT = new Intl.NumberFormat("en-IE", { style: "currency", currency: "EUR" });
 
@@ -23,21 +23,27 @@ export default function PlanSectionLines({
     const [isCreating, setIsCreating] = useState(false);
     const createMutation = useCreatePlanLineMutation();
     const moveMutation = useMovePlanLineMutation();
-    const deleteMutation = useDeletePlanLineMutation();
+    const archiveMutation = useArchivePlanLineMutation(section.id);
     const isSaving = useIsPlanSectionSaving(section.id);
-    const isPending = createMutation.isPending || moveMutation.isPending || deleteMutation.isPending || isSaving;
-    const orderError = moveMutation.error ?? deleteMutation.error;
+    const isPending = createMutation.isPending || moveMutation.isPending || isSaving;
+    const rowError = moveMutation.error ?? archiveMutation.error;
 
-    function handleMove(lineId: string, position: number): void {
-        if (isPending || position < 1 || position > section.lines.length) return;
-        deleteMutation.reset();
-        moveMutation.mutate({ lineId, payload: { position } });
+    const activeLines = section.lines.filter((line) => !line.isArchived);
+    const archivedLines = section.lines.filter((line) => line.isArchived);
+
+    function handleMove(lineId: string, targetIndex: number): void {
+        const target = activeLines[targetIndex];
+        if (isPending || !target) return;
+        archiveMutation.reset();
+        moveMutation.mutate({ lineId, payload: { position: target.position } });
     }
 
-    function handleDelete(line: PlanLine): void {
-        if (isPending || !window.confirm(`Delete plan row "${line.name}"?`)) return;
+    function handleArchive(line: PlanLine): void {
+        if (isPending) return;
+        const message = `Archive "${line.name}"? Its recurring default will be cleared. Saved monthly amounts will still count toward totals.`;
+        if (!window.confirm(message)) return;
         moveMutation.reset();
-        deleteMutation.mutate(line.id);
+        archiveMutation.mutate(line.id);
     }
 
     function closeForm(): void {
@@ -57,24 +63,25 @@ export default function PlanSectionLines({
                 aria-label={`Rows in ${section.name}`}
                 className="col-span-full m-0 grid grid-cols-subgrid list-none p-0"
             >
-                {section.lines.map((line) => (
+                {activeLines.map((line, index) => (
                     <PlanLineRow
                         key={line.id}
                         sectionId={section.id}
                         line={line}
                         months={months}
-                        lineCount={section.lines.length}
+                        index={index}
+                        lineCount={activeLines.length}
                         disabled={isPending}
                         onMove={handleMove}
-                        onDelete={handleDelete}
+                        onArchive={handleArchive}
                     />
                 ))}
             </ul>
-            {isCreating || orderError !== null || createMutation.error !== null ? (
+            {isCreating || rowError !== null || createMutation.error !== null ? (
                 <div className="@xl/plan:sticky left-0 z-10 col-start-1 bg-white px-3 py-2">
-                    {orderError !== null ? (
+                    {rowError !== null ? (
                         <p role="alert" className="mb-0 mt-2 text-sm text-red-600">
-                            {orderError.message}
+                            {rowError.message}
                         </p>
                     ) : null}
                     {isCreating ? (
@@ -92,6 +99,9 @@ export default function PlanSectionLines({
                         </p>
                     ) : null}
                 </div>
+            ) : null}
+            {archivedLines.length > 0 ? (
+                <ArchivedPlanLines sectionId={section.id} lines={archivedLines} months={months} disabled={isPending} />
             ) : null}
             <div className="col-span-full grid grid-cols-subgrid border-y border-slate-200 bg-slate-50 text-sm font-semibold text-slate-700">
                 <div className="@xl/plan:sticky left-0 z-10 flex items-center justify-between gap-2 bg-slate-50 px-3 py-2">
@@ -118,6 +128,47 @@ export default function PlanSectionLines({
                     </span>
                 ))}
             </div>
+        </div>
+    );
+}
+
+function ArchivedPlanLines({
+    sectionId,
+    lines,
+    months,
+    disabled,
+}: {
+    sectionId: string;
+    lines: PlanGridLine[];
+    months: string[];
+    disabled: boolean;
+}): JSX.Element {
+    const [expanded, setExpanded] = useState(false);
+
+    return (
+        <div className="col-span-full grid grid-cols-subgrid border-t border-dashed border-slate-300 bg-slate-50">
+            <button
+                type="button"
+                aria-expanded={expanded}
+                onClick={() => setExpanded(!expanded)}
+                className="@xl/plan:sticky left-0 col-start-1 justify-self-start rounded px-3 py-2 text-sm font-medium text-slate-600 hover:text-slate-900"
+            >
+                <span aria-hidden="true">{expanded ? "▾" : "▸"} </span>
+                Archived rows ({lines.length})
+            </button>
+            {expanded ? (
+                <ul aria-label="Archived rows" className="col-span-full m-0 grid grid-cols-subgrid list-none p-0">
+                    {lines.map((line) => (
+                        <ArchivedPlanLineRow
+                            key={line.id}
+                            sectionId={sectionId}
+                            line={line}
+                            months={months}
+                            disabled={disabled}
+                        />
+                    ))}
+                </ul>
+            ) : null}
         </div>
     );
 }

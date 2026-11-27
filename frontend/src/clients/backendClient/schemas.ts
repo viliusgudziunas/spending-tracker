@@ -61,6 +61,7 @@ export const ApiPlanLineSchema = z.object({
     id: z.string(),
     name: z.string(),
     position: z.number().int().positive(),
+    is_archived: z.boolean(),
     fixed_amount: z
         .string()
         .regex(/^[0-9]{1,10}\.[0-9]{2}(?![\s\S])/)
@@ -90,6 +91,7 @@ const ApiPlanCellSchema = z
 export const ApiPlanGridSchema = z
     .object({
         months: PlanMonthsSchema,
+        locked_months: z.array(z.string()),
         sections: z.array(
             ApiPlanSectionSchema.extend({
                 lines: z.array(ApiPlanLineSchema.extend({ amounts: z.record(z.string(), ApiPlanCellSchema) })),
@@ -97,6 +99,11 @@ export const ApiPlanGridSchema = z
             }),
         ),
     })
+    .refine(
+        ({ months, locked_months }) =>
+            locked_months.every((month, i) => months.includes(month) && (i === 0 || month > locked_months[i - 1])),
+        "Locked months must be an ordered subset of the grid's months.",
+    )
     .refine((grid) => {
         const amountsByMonth = grid.sections.flatMap((section) => [
             section.totals,

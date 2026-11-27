@@ -1,7 +1,12 @@
-import { type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useContext, useRef, useState } from "react";
 
 import { type PlanGridLine } from "@/clients/backendClient/responseParsers";
-import { useDeletePlanValueMutation, useSetPlanValueMutation } from "@/hooks/usePlanQueries";
+import {
+    LockedPlanMonthsContext,
+    PlanGridLoadErrorContext,
+    useDeletePlanValueMutation,
+    useSetPlanValueMutation,
+} from "@/hooks/usePlanQueries";
 import { parsePlanAmountInput, serializePlanAmount } from "@/shared/utils/planAmounts";
 
 const EUR_FORMAT = new Intl.NumberFormat("en-IE", { style: "currency", currency: "EUR" });
@@ -18,26 +23,40 @@ interface PlanAmountCellProps {
 export default function PlanAmountCell(props: PlanAmountCellProps): JSX.Element {
     const [isEditing, setIsEditing] = useState(false);
 
+    const lockedMonths = useContext(LockedPlanMonthsContext);
+    const canRevert = props.cell.isOverride && !lockedMonths.includes(props.month);
+    const onEdit = (): void => setIsEditing(true);
+
+    let content: ReactNode;
+    if (isEditing) {
+        content = <EditPlanAmount {...props} revertOnClear={canRevert} onClose={() => setIsEditing(false)} />;
+    } else if (canRevert) {
+        content = <PlanOverrideDisplay {...props} onEdit={onEdit} />;
+    } else {
+        content = (
+            <div className="relative flex min-h-6 items-center pl-6">
+                <PlanAmountButton
+                    label={props.label}
+                    amountCents={props.cell.amountCents}
+                    disabled={props.disabled}
+                    onEdit={onEdit}
+                />
+            </div>
+        );
+    }
+
     return (
         <div
-            data-override={props.cell.isOverride}
-            className="group/plan-amount relative flex flex-col justify-center border-l border-slate-100 px-3 py-2 tabular-nums data-[override=true]:bg-blue-50/50"
+            data-override={canRevert}
+            className="group/plan-amount relative flex flex-col justify-center border-l border-slate-100 bg-white px-3 py-2 tabular-nums data-[override=true]:bg-blue-50/50"
         >
-            {props.cell.isOverride ? <PlanOverrideMarker /> : null}
-            {isEditing ? (
-                <EditPlanAmount {...props} onClose={() => setIsEditing(false)} />
-            ) : (
-                <PlanAmountDisplay
-                    key={props.cell.isOverride ? "override" : "default"}
-                    {...props}
-                    onEdit={() => setIsEditing(true)}
-                />
-            )}
+            {canRevert ? <PlanOverrideMarker /> : null}
+            {content}
         </div>
     );
 }
 
-function PlanAmountDisplay({
+function PlanOverrideDisplay({
     sectionId,
     lineId,
     label,
@@ -48,7 +67,9 @@ function PlanAmountDisplay({
 }: PlanAmountCellProps & { onEdit: () => void }): JSX.Element {
     const deleteMutation = useDeletePlanValueMutation(sectionId);
     const submitting = useRef(false);
-    const isDisabled = disabled || deleteMutation.isPending || deleteMutation.isSuccess;
+    const gridLoadFailed = useContext(PlanGridLoadErrorContext);
+    const needsRefresh = deleteMutation.isSuccess && gridLoadFailed;
+    const isDisabled = disabled || deleteMutation.isPending || needsRefresh;
 
     function revert(): void {
         if (isDisabled || submitting.current) return;
@@ -56,7 +77,7 @@ function PlanAmountDisplay({
         deleteMutation.mutate(
             { lineId, month },
             {
-                onError: () => {
+                onSettled: () => {
                     submitting.current = false;
                 },
             },
@@ -67,14 +88,12 @@ function PlanAmountDisplay({
         <>
             <div className="relative flex min-h-6 items-center pl-6">
                 <PlanAmountButton label={label} amountCents={cell.amountCents} disabled={isDisabled} onEdit={onEdit} />
-                {cell.isOverride ? (
-                    <PlanOverrideActions label={label} disabled={isDisabled} onRevert={revert}>
-                        {deleteMutation.isPending ? "…" : "↶"}
-                    </PlanOverrideActions>
-                ) : null}
+                <PlanOverrideActions label={label} disabled={isDisabled} onRevert={revert}>
+                    {deleteMutation.isPending ? "…" : "↶"}
+                </PlanOverrideActions>
             </div>
             {deleteMutation.error !== null ? <PlanAmountError message={deleteMutation.error.message} /> : null}
-            {deleteMutation.isSuccess && cell.isOverride ? <PlanRevertNotice /> : null}
+            {needsRefresh ? <PlanRevertNotice /> : null}
         </>
     );
 }
@@ -158,9 +177,10 @@ function EditPlanAmount({
     label,
     month,
     cell,
+    revertOnClear,
     disabled,
     onClose,
-}: PlanAmountCellProps & { onClose: () => void }): JSX.Element {
+}: PlanAmountCellProps & { revertOnClear: boolean; onClose: () => void }): JSX.Element {
     const [draft, setDraft] = useState(() => serializePlanAmount(cell.amountCents) ?? "");
     const [changed, setChanged] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -184,7 +204,7 @@ function EditPlanAmount({
         }
 
         submitting.current = true;
-        if (!changed || (amountCents === null && !cell.isOverride)) {
+        if (!changed || (amountCents === null && !revertOnClear)) {
             onClose();
             return;
         }

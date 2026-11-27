@@ -18,6 +18,7 @@ describe("plan override response parsing", () => {
     function gridWithAmounts(values: unknown): object {
         return {
             months,
+            locked_months: [],
             sections: [
                 {
                     id: "section-1",
@@ -25,8 +26,22 @@ describe("plan override response parsing", () => {
                     position: 1,
                     is_income: false,
                     lines: [
-                        { id: "row-1", name: "Groceries", position: 1, fixed_amount: "700.00", amounts: values },
-                        { id: "row-2", name: "Manual", position: 2, fixed_amount: null, amounts: manualAmounts },
+                        {
+                            id: "row-1",
+                            name: "Groceries",
+                            position: 1,
+                            is_archived: false,
+                            fixed_amount: "700.00",
+                            amounts: values,
+                        },
+                        {
+                            id: "row-2",
+                            name: "Manual",
+                            position: 2,
+                            is_archived: false,
+                            fixed_amount: null,
+                            amounts: manualAmounts,
+                        },
                     ],
                     totals: { "2026-12": "0.00", "2027-01": "700.20", "2027-02": "700.00" },
                 },
@@ -39,6 +54,7 @@ describe("plan override response parsing", () => {
         expect(() => parseApiPlanGrid(grid)).not.toThrow();
         expect(parseApiPlanGrid(grid)).toEqual({
             months,
+            lockedMonths: [],
             sections: [
                 {
                     id: "section-1",
@@ -50,6 +66,7 @@ describe("plan override response parsing", () => {
                             id: "row-1",
                             name: "Groceries",
                             position: 1,
+                            isArchived: false,
                             fixedAmountCents: 70000,
                             amounts: {
                                 "2026-12": { amountCents: 0, isOverride: true },
@@ -61,6 +78,7 @@ describe("plan override response parsing", () => {
                             id: "row-2",
                             name: "Manual",
                             position: 2,
+                            isArchived: false,
                             fixedAmountCents: null,
                             amounts: {
                                 "2026-12": { amountCents: null, isOverride: false },
@@ -106,8 +124,8 @@ describe("plan override response parsing", () => {
 });
 
 describe("plan response parsing", () => {
-    const row = { id: "row-1", name: "Mortgage", position: 1, fixed_amount: null };
-    const parsedRow = { id: "row-1", name: "Mortgage", position: 1, fixedAmountCents: null };
+    const row = { id: "row-1", name: "Mortgage", position: 1, is_archived: false, fixed_amount: null };
+    const parsedRow = { id: "row-1", name: "Mortgage", position: 1, isArchived: false, fixedAmountCents: null };
     const section = { id: "section-1", name: "Home", position: 1, is_income: false };
 
     it("preserves nested rows and empty sections", () => {
@@ -159,13 +177,52 @@ describe("plan grid response parsing", () => {
         "2026-12": { amount: "0.10", is_override: false },
         "2027-01": { amount: "0.10", is_override: false },
     };
-    const row = { id: "row-1", name: "Mortgage", position: 1, fixed_amount: "0.10", amounts: cells };
+    const row = {
+        id: "row-1",
+        name: "Mortgage",
+        position: 1,
+        is_archived: false,
+        fixed_amount: "0.10",
+        amounts: cells,
+    };
     const section = { id: "section-1", name: "Home", position: 1, is_income: false, lines: [row], totals: amounts };
-    const grid = { months, sections: [section] };
+    const grid = { months, locked_months: [], sections: [section] };
+
+    describe("month lifecycle", () => {
+        const archived = {
+            ...row,
+            fixed_amount: null,
+            is_archived: true,
+            amounts: {
+                "2026-12": { amount: "0.10", is_override: true },
+                "2027-01": { amount: null, is_override: false },
+            },
+        };
+        const savedSection = { ...section, lines: [archived], totals: { "2026-12": "0.10", "2027-01": "0.00" } };
+        const savedGrid = { ...grid, locked_months: ["2026-12"], sections: [savedSection] };
+
+        it("exposes the locked month and the archived row", () => {
+            expect(parseApiPlanGrid(savedGrid)).toMatchObject({
+                lockedMonths: ["2026-12"],
+                sections: [{ lines: [{ isArchived: true }] }],
+            });
+        });
+
+        it("rejects a locked month outside the requested range", () => {
+            expect(() => parseApiPlanGrid(savedGrid)).not.toThrow();
+            expect(() => parseApiPlanGrid({ ...savedGrid, locked_months: ["2027-02"] })).toThrow();
+        });
+
+        it("rejects an invalid archive flag", () => {
+            expect(() => parseApiPlanGrid(savedGrid)).not.toThrow();
+            const invalidSection = { ...savedSection, lines: [{ ...archived, is_archived: "false" }] };
+            expect(() => parseApiPlanGrid({ ...savedGrid, sections: [invalidSection] })).toThrow();
+        });
+    });
 
     it("preserves grid structure and parses money into cents", () => {
-        const unset = { id: "row-2", name: "Unset", position: 2, fixed_amount: null };
-        const zero = { id: "row-3", name: "Zero", position: 3, fixed_amount: "0.00" };
+        const unset = { id: "row-2", name: "Unset", position: 2, is_archived: false, fixed_amount: null };
+        const zero = { id: "row-3", name: "Zero", position: 3, is_archived: false, fixed_amount: "0.00" };
         const empty = { id: "section-2", name: "Income", position: 2, is_income: true, lines: [] };
         const zeros = { "2026-12": "0.00", "2027-01": "0.00" };
         const nulls = {
@@ -177,10 +234,15 @@ describe("plan grid response parsing", () => {
             "2027-01": { amount: "0.00", is_override: false },
         };
 
-        expect(parseApiPlanGrid({ months, sections: [] })).toEqual({ months, sections: [] });
+        expect(parseApiPlanGrid({ months, locked_months: [], sections: [] })).toEqual({
+            months,
+            lockedMonths: [],
+            sections: [],
+        });
         expect(
             parseApiPlanGrid({
                 months,
+                locked_months: [],
                 sections: [
                     { ...section, lines: [row, { ...unset, amounts: nulls }, { ...zero, amounts: zeroCells }] },
                     { ...empty, totals: zeros },
@@ -188,6 +250,7 @@ describe("plan grid response parsing", () => {
             }),
         ).toEqual({
             months,
+            lockedMonths: [],
             sections: [
                 {
                     id: section.id,
@@ -199,6 +262,7 @@ describe("plan grid response parsing", () => {
                             id: row.id,
                             name: "Mortgage",
                             position: 1,
+                            isArchived: false,
                             fixedAmountCents: 10,
                             amounts: {
                                 "2026-12": { amountCents: 10, isOverride: false },
@@ -209,6 +273,7 @@ describe("plan grid response parsing", () => {
                             id: unset.id,
                             name: "Unset",
                             position: 2,
+                            isArchived: false,
                             fixedAmountCents: null,
                             amounts: {
                                 "2026-12": { amountCents: null, isOverride: false },
@@ -219,6 +284,7 @@ describe("plan grid response parsing", () => {
                             id: zero.id,
                             name: "Zero",
                             position: 3,
+                            isArchived: false,
                             fixedAmountCents: 0,
                             amounts: {
                                 "2026-12": { amountCents: 0, isOverride: false },
@@ -252,6 +318,7 @@ describe("plan grid response parsing", () => {
         expect(
             parseApiPlanGrid({
                 months,
+                locked_months: [],
                 sections: [
                     {
                         ...section,
@@ -265,6 +332,7 @@ describe("plan grid response parsing", () => {
                 {
                     lines: [
                         {
+                            isArchived: false,
                             fixedAmountCents: 999999999999,
                             amounts: {
                                 "2026-12": { amountCents: 999999999999, isOverride: false },
@@ -332,7 +400,7 @@ describe("plan grid response parsing", () => {
     it.each([[], ["bad"], ["2026-13"], ["2026-12", "2026-12"], ["2027-01", "2026-12"], ["2026-12", "2027-02"]])(
         "rejects invalid month sequence case %#",
         (...invalidMonths) => {
-            expect(() => parseApiPlanGrid({ months: invalidMonths, sections: [] })).toThrow();
+            expect(() => parseApiPlanGrid({ ...grid, months: invalidMonths, sections: [] })).toThrow();
         },
     );
 
@@ -340,8 +408,8 @@ describe("plan grid response parsing", () => {
         expect(() =>
             parseApiPlanGrid({ ...grid, sections: [{ ...section, totals: { ...amounts, "2026-12": null } }] }),
         ).toThrow();
-        expect(() => parseApiPlanGrid({ sections: [] })).toThrow();
-        expect(() => parseApiPlanGrid({ months })).toThrow();
+        expect(() => parseApiPlanGrid({ locked_months: [], sections: [] })).toThrow();
+        expect(() => parseApiPlanGrid({ months, locked_months: [] })).toThrow();
         expect(() => parseApiPlanGrid({ ...grid, sections: [{ ...section, lines: undefined }] })).toThrow();
     });
 });

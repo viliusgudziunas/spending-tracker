@@ -71,6 +71,7 @@ const PlanLineSchema = ApiPlanLineSchema.transform((line) => ({
     id: line.id,
     name: line.name,
     position: line.position,
+    isArchived: line.is_archived,
     fixedAmountCents: line.fixed_amount === null ? null : Number(line.fixed_amount.replace(".", "")),
 }));
 
@@ -87,6 +88,7 @@ export type PlanSection = z.infer<typeof PlanSectionSchema>;
 
 const PlanGridSchema = ApiPlanGridSchema.transform((grid) => ({
     months: grid.months,
+    lockedMonths: grid.locked_months,
     sections: grid.sections.map((section) => ({
         id: section.id,
         name: section.name,

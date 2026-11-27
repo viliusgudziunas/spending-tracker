@@ -45,6 +45,7 @@ class PlanLineResponse(BaseModel):
     name: str
     position: int
     fixed_amount: Decimal | None
+    is_archived: bool
 
     @field_serializer("fixed_amount")
     def serialize_fixed_amount(self, value: Decimal | None) -> str | None:
@@ -105,4 +106,5 @@ class PlanGridSectionResponse(BaseModel):
 
 class PlanGridResponse(BaseModel):
     months: list[str]
+    locked_months: list[str]
     sections: list[PlanGridSectionResponse]

@@ -190,6 +190,22 @@ class BackendClient {
         return parseApiPlanGrid(response.data);
     }
 
+    async lockPlanMonth(month: string): Promise<void> {
+        try {
+            await this.http.put(`/plan/months/${month}/lock`);
+        } catch (error: unknown) {
+            throw parseAxiosError(error, "Request failed while locking plan month.");
+        }
+    }
+
+    async archivePlanLine(lineId: string): Promise<void> {
+        try {
+            await this.http.put(`/plan/lines/${lineId}/archive`);
+        } catch (error: unknown) {
+            throw parseAxiosError(error, "Request failed while archiving plan row.");
+        }
+    }
+
     async createPlanLine(sectionId: string, payload: CreatePlanLinePayload): Promise<PlanLine> {
         try {
             const response = await this.http.post(`/plan/sections/${sectionId}/lines`, payload);
@@ -236,14 +252,6 @@ class BackendClient {
             return parseApiPlanLine(response.data);
         } catch (error: unknown) {
             throw parseAxiosError(error, "Request failed while moving plan row.");
-        }
-    }
-
-    async deletePlanLine(lineId: string): Promise<void> {
-        try {
-            await this.http.delete(`/plan/lines/${lineId}`);
-        } catch (error: unknown) {
-            throw parseAxiosError(error, "Request failed while deleting plan row.");
         }
     }
 

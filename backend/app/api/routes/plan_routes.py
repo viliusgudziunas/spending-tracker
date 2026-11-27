@@ -20,6 +20,7 @@ from app.api.schemas.plan_schemas import (
 )
 from app.db.models import PlanLine, PlanSection
 from app.repositories.exceptions import (
+    ArchivedPlanLineDefaultError,
     InvalidPlanLinePositionError,
     InvalidPlanSectionPositionError,
     PlanLineNotFoundError,
@@ -41,6 +42,11 @@ def get_plan_grid(
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
     return plan_service.get_plan_grid(db=db, months=months)
+
+
+@router.put("/months/{month}/lock", status_code=status.HTTP_204_NO_CONTENT)
+def lock_plan_month(month: MonthKey, db: Annotated[Session, Depends(get_db)]) -> None:
+    plan_service.lock_plan_month(db=db, month=month)
 
 
 @router.get("/sections", response_model=list[PlanSectionResponse], status_code=status.HTTP_200_OK)
@@ -80,6 +86,18 @@ def update_plan_line(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Plan line not found") from exc
     except InvalidPlanLinePositionError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid plan line position") from exc
+    except ArchivedPlanLineDefaultError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="Archived rows cannot have a recurring default"
+        ) from exc
+
+
+@router.put("/lines/{line_id}/archive", status_code=status.HTTP_204_NO_CONTENT)
+def archive_plan_line(line_id: uuid.UUID, db: Annotated[Session, Depends(get_db)]) -> None:
+    try:
+        plan_service.archive_plan_line(db=db, line_id=line_id)
+    except PlanLineNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Plan line not found") from exc
 
 
 @router.delete("/lines/{line_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -110,7 +128,7 @@ def delete_plan_value(
     db: Annotated[Session, Depends(get_db)],
 ) -> None:
     try:
-        plan_service.delete_plan_value(db=db, line_id=line_id, month=month)
+        plan_service.revert_plan_value(db=db, line_id=line_id, month=month)
     except PlanLineNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Plan line not found") from exc
 

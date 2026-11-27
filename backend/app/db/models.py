@@ -143,6 +143,18 @@ class PlanLine(Base):
     )
     section: Mapped[PlanSection] = relationship(back_populates="lines")
 
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+    @property
+    def is_archived(self) -> bool:
+        return self.archived_at is not None
+
+
+class PlanMonthLock(Base):
+    __tablename__ = "plan_month_lock"
+
+    month: Mapped[str] = mapped_column(String, primary_key=True)
+
 
 class PlanValue(Base):
     __tablename__ = "plan_value"

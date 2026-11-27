@@ -1,33 +1,38 @@
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 
 import { type PlanGridLine, type PlanLine } from "@/clients/backendClient/responseParsers";
 
 import EditPlanLineForm from "./EditPlanLineForm";
 import PlanAmountCell from "./PlanAmountCell";
 
-interface PlanLineRowProps {
+interface PlanLineCellsProps {
     sectionId: string;
     line: PlanGridLine;
     months: string[];
-    lineCount: number;
     disabled: boolean;
-    onMove: (lineId: string, position: number) => void;
-    onDelete: (line: PlanLine) => void;
+}
+
+interface PlanLineRowProps extends PlanLineCellsProps {
+    index: number;
+    lineCount: number;
+    onMove: (lineId: string, targetIndex: number) => void;
+    onArchive: (line: PlanLine) => void;
 }
 
 export default function PlanLineRow({
     sectionId,
     line,
     months,
+    index,
     lineCount,
     disabled,
     onMove,
-    onDelete,
+    onArchive,
 }: PlanLineRowProps): JSX.Element {
     const [isEditing, setIsEditing] = useState(false);
 
     return (
-        <li className="col-span-full grid grid-cols-subgrid border-b border-slate-100 text-sm text-slate-700">
+        <PlanLineCells sectionId={sectionId} line={line} months={months} disabled={disabled || isEditing}>
             {isEditing ? (
                 <div className="@xl/plan:sticky left-0 z-10 bg-white px-3 py-2">
                     <EditPlanLineForm
@@ -43,8 +48,8 @@ export default function PlanLineRow({
                     <div className="flex shrink-0 items-center gap-1">
                         <button
                             type="button"
-                            onClick={() => onMove(line.id, line.position - 1)}
-                            disabled={line.position === 1 || disabled}
+                            onClick={() => onMove(line.id, index - 1)}
+                            disabled={index === 0 || disabled}
                             aria-label={`Move row ${line.name} up`}
                             className="rounded-md border border-slate-300 px-2 py-1 text-xs text-slate-600 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
                         >
@@ -52,8 +57,8 @@ export default function PlanLineRow({
                         </button>
                         <button
                             type="button"
-                            onClick={() => onMove(line.id, line.position + 1)}
-                            disabled={line.position === lineCount || disabled}
+                            onClick={() => onMove(line.id, index + 1)}
+                            disabled={index === lineCount - 1 || disabled}
                             aria-label={`Move row ${line.name} down`}
                             className="rounded-md border border-slate-300 px-2 py-1 text-xs text-slate-600 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
                         >
@@ -70,16 +75,38 @@ export default function PlanLineRow({
                         </button>
                         <button
                             type="button"
-                            onClick={() => onDelete(line)}
+                            onClick={() => onArchive(line)}
                             disabled={disabled}
-                            aria-label={`Delete row ${line.name}`}
-                            className="rounded-md border border-red-300 px-2 py-1 text-xs text-red-600 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-40"
+                            aria-label={`Archive row ${line.name}`}
+                            className="rounded-md border border-slate-300 px-2 py-1 text-xs hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
                         >
-                            Delete
+                            Archive
                         </button>
                     </div>
                 </div>
             )}
+        </PlanLineCells>
+    );
+}
+
+export function ArchivedPlanLineRow(props: PlanLineCellsProps): JSX.Element {
+    return (
+        <PlanLineCells {...props}>
+            <span className="@xl/plan:sticky left-0 z-10 bg-slate-50 px-3 py-2 text-slate-600">{props.line.name}</span>
+        </PlanLineCells>
+    );
+}
+
+function PlanLineCells({
+    sectionId,
+    line,
+    months,
+    disabled,
+    children,
+}: PlanLineCellsProps & { children: ReactNode }): JSX.Element {
+    return (
+        <li className="col-span-full grid grid-cols-subgrid border-b border-slate-100 text-sm text-slate-700">
+            {children}
             {months.map((month) => (
                 <PlanAmountCell
                     key={month}
@@ -88,7 +115,7 @@ export default function PlanLineRow({
                     label={`${line.name} ${month}`}
                     month={month}
                     cell={line.amounts[month]}
-                    disabled={disabled || isEditing}
+                    disabled={disabled}
                 />
             ))}
         </li>

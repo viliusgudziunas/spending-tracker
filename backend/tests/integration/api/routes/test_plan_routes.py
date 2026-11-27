@@ -3,9 +3,9 @@ from decimal import Decimal
 from typing import TYPE_CHECKING
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import select, text
 
-from app.db.models import PlanSection
+from app.db.models import PlanLine, PlanMonthLock, PlanSection, PlanValue
 
 if TYPE_CHECKING:
     from fastapi.testclient import TestClient
@@ -30,7 +30,7 @@ class TestGetPlanGridEndpoint:
         response = client.get("/plan", params={"from": first, "to": last})
 
         assert response.status_code == 200
-        assert response.json() == {"months": months, "sections": []}
+        assert response.json() == {"months": months, "locked_months": [], "sections": []}
 
     @pytest.mark.parametrize(
         ("params", "expected_status"),
@@ -79,6 +79,7 @@ class TestGetPlanGridEndpoint:
         assert response.status_code == 200
         assert response.json() == {
             "months": ["2026-11"],
+            "locked_months": [],
             "sections": [
                 {
                     "id": income_id,
@@ -506,6 +507,7 @@ class TestCreatePlanLineEndpoint:
         line = response.json()
         assert uuid.UUID(line["id"])
         assert line["name"] == "Mortgage"
+        assert line["is_archived"] is False
         assert line["position"] == 1
         db.expire_all()
         sections = client.get("/plan/sections")
@@ -1114,3 +1116,124 @@ class TestPlanMonthValues:
         assert after.json()["sections"][-1] == expected_other
         if parent == "line":
             assert after.json()["sections"][0]["totals"] == {"2026-12": "0.10", "2027-01": "0.10"}
+
+
+@pytest.mark.integration
+class TestPlanMonthLifecycle:
+    @pytest.mark.parametrize("initial", ["700.00", "0.00", None])
+    def test_lock_freezes_inherited_amount_once(
+        self, client: TestClient, plan_value_line: str, initial: str | None
+    ) -> None:
+        line_url = f"/plan/lines/{plan_value_line}"
+        lock_url = "/plan/months/2026-12/lock"
+        assert client.patch(line_url, json={"fixed_amount": initial}).status_code == 200
+        assert client.put(lock_url).status_code == 204
+
+        assert client.patch(line_url, json={"fixed_amount": "750.00"}).status_code == 200
+        assert client.put(lock_url).status_code == 204
+        response = client.get("/plan", params={"from": "2026-12", "to": "2027-01"})
+        assert response.status_code == 200
+        grid = response.json()
+        assert "locked_months" in grid
+        assert grid["locked_months"] == ["2026-12"]
+        amounts = grid["sections"][0]["lines"][0]["amounts"]
+        assert amounts["2026-12"]["amount"] == initial
+        assert amounts["2027-01"]["amount"] == "750.00"
+
+    @pytest.mark.parametrize("current_default", ["750.00", "0.00", None])
+    def test_locked_cell_edit_and_revert_take_current_default_once(
+        self, client: TestClient, plan_value_line: str, current_default: str | None
+    ) -> None:
+        line_url = f"/plan/lines/{plan_value_line}"
+        value_url = f"{line_url}/values/2026-12"
+        month = {"from": "2026-12", "to": "2026-12"}
+
+        def saved_amount() -> str | None:
+            response = client.get("/plan", params=month)
+            assert response.status_code == 200
+            return response.json()["sections"][0]["lines"][0]["amounts"]["2026-12"]["amount"]
+
+        assert client.put(value_url, json={"amount": "720.00"}).status_code == 204
+        assert client.put("/plan/months/2026-12/lock").status_code == 204
+        assert saved_amount() == "720.00"
+        assert client.patch(line_url, json={"fixed_amount": current_default}).status_code == 200
+        assert client.delete(value_url).status_code == 204
+        assert client.patch(line_url, json={"fixed_amount": "810.00"}).status_code == 200
+        assert saved_amount() == current_default
+
+        assert client.put(value_url, json={"amount": "760.00"}).status_code == 204
+        assert saved_amount() == "760.00"
+
+    def test_new_row_starts_blank_in_locked_month(
+        self, client: TestClient, plan_section_factory: PlanSectionFactory
+    ) -> None:
+        section = plan_section_factory()
+        assert client.put("/plan/months/2026-12/lock").status_code == 204
+        created = client.post(f"/plan/sections/{section.id}/lines", json={"name": "Gym"})
+        assert created.status_code == 201
+        line_url = f"/plan/lines/{created.json()['id']}"
+        assert client.patch(line_url, json={"fixed_amount": "40.00"}).status_code == 200
+
+        response = client.get("/plan", params={"from": "2026-12", "to": "2027-01"})
+        assert response.status_code == 200
+        saved_section = response.json()["sections"][0]
+        amounts = saved_section["lines"][0]["amounts"]
+        assert amounts["2026-12"]["amount"] is None
+        assert amounts["2027-01"]["amount"] == "40.00"
+        assert saved_section["totals"] == {"2026-12": "0.00", "2027-01": "40.00"}
+
+    @pytest.mark.parametrize("lock_december", [False, True])
+    def test_archive_preserves_saved_contributions_and_clears_live_default(
+        self, client: TestClient, plan_value_line: str, *, lock_december: bool
+    ) -> None:
+        line_url = f"/plan/lines/{plan_value_line}"
+        assert client.put(f"{line_url}/values/2027-01", json={"amount": "80.00"}).status_code == 204
+        if lock_december:
+            assert client.put("/plan/months/2026-12/lock").status_code == 204
+        assert client.put(f"{line_url}/archive").status_code == 204
+        assert client.put(f"{line_url}/archive").status_code == 204
+        assert client.patch(line_url, json={"fixed_amount": "250.00"}).status_code == 409
+
+        response = client.get("/plan", params={"from": "2026-12", "to": "2027-02"})
+        assert response.status_code == 200
+        section = response.json()["sections"][0]
+        archived = next(line for line in section["lines"] if line["id"] == plan_value_line)
+        assert archived["is_archived"] is True
+        assert archived["fixed_amount"] is None
+        assert {month: cell["amount"] for month, cell in archived["amounts"].items()} == {
+            "2026-12": "700.00" if lock_december else None,
+            "2027-01": "80.00",
+            "2027-02": None,
+        }
+        assert section["totals"] == {
+            "2026-12": "700.10" if lock_december else "0.10",
+            "2027-01": "80.10",
+            "2027-02": "0.10",
+        }
+
+
+@pytest.mark.integration
+def test_month_lock_preserves_saved_edit_and_copies_default(
+    client: TestClient, db: Session, plan_value_line: str
+) -> None:
+    month = "2026-12"
+    assert client.put(f"/plan/lines/{plan_value_line}/values/{month}", json={"amount": "720.00"}).status_code == 204
+    assert client.put(f"/plan/months/{month}/lock").status_code == 204
+
+    assert db.get(PlanMonthLock, month) is not None
+    amounts = select(PlanLine.name, PlanValue.amount).join(PlanValue).where(PlanValue.month == month)
+    assert dict(db.execute(amounts).tuples().all()) == {"Groceries": Decimal(720), "Sibling": Decimal("0.10")}
+
+
+@pytest.mark.integration
+def test_repeated_lock_does_not_capture_later_defaults(client: TestClient, db: Session, plan_value_line: str) -> None:
+    month = "2026-12"
+    url = f"/plan/months/{month}/lock"
+    assert client.patch(f"/plan/lines/{plan_value_line}", json={"fixed_amount": None}).status_code == 200
+    assert client.put(url).status_code == 204
+    assert client.patch(f"/plan/lines/{plan_value_line}", json={"fixed_amount": "55.00"}).status_code == 200
+    assert client.put(url).status_code == 204
+
+    assert db.get(PlanMonthLock, month) is not None
+    amounts = select(PlanLine.name, PlanValue.amount).join(PlanValue).where(PlanValue.month == month)
+    assert db.execute(amounts).all() == [("Sibling", Decimal("0.10"))]

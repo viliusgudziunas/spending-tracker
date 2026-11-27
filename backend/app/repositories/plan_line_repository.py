@@ -3,7 +3,7 @@ from typing import TYPE_CHECKING
 from sqlalchemy import func, select, update
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.db.models import PlanLine
+from app.db.models import PlanLine, naive_utcnow
 from app.repositories.exceptions import PlanLineNotFoundError
 
 if TYPE_CHECKING:
@@ -63,6 +63,19 @@ def update_plan_line(*, db: Session, line: PlanLine, updates: UpdatePlanLineDto)
         raise
     db.refresh(line)
     return line
+
+
+def archive_plan_line(*, db: Session, line: PlanLine) -> None:
+    if line.is_archived:
+        return
+
+    line.archived_at = naive_utcnow()
+    line.fixed_amount = None
+    try:
+        db.commit()
+    except SQLAlchemyError:
+        db.rollback()
+        raise
 
 
 def delete_plan_line(db: Session, line: PlanLine) -> None:

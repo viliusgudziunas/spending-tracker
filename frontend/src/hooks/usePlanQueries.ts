@@ -8,6 +8,7 @@ import {
     useQueryClient,
     type UseQueryResult,
 } from "@tanstack/react-query";
+import { createContext } from "react";
 
 import { type PlanGrid, type PlanLine, type PlanSection } from "@/clients/backendClient/responseParsers";
 import {
@@ -22,6 +23,8 @@ import { client } from "@/shared/stores/client";
 import { type PlanMonthRange } from "@/shared/utils/planMonthRange";
 
 export const PLAN_QUERY_KEY = ["plan"] as const;
+export const LockedPlanMonthsContext = createContext<readonly string[]>([]);
+export const PlanGridLoadErrorContext = createContext(false);
 const PLAN_LINE_UPDATE_MUTATION_KEY = ["plan", "line", "update"] as const;
 
 export function usePlanQuery(range: PlanMonthRange): UseQueryResult<PlanGrid> {
@@ -38,20 +41,41 @@ export function useIsPlanPending(): boolean {
     return fetching > 0 || saving > 0;
 }
 
+function useRefreshPlan(): () => Promise<void> {
+    const queryClient = useQueryClient();
+    return () => queryClient.invalidateQueries({ queryKey: PLAN_QUERY_KEY });
+}
+
+export function useLockPlanMonthMutation(): UseMutationResult<void, Error, string> {
+    const refreshPlan = useRefreshPlan();
+    return useMutation({
+        mutationKey: PLAN_QUERY_KEY,
+        mutationFn: (month: string) => client.lockPlanMonth(month),
+        onSuccess: refreshPlan,
+    });
+}
+
+export function useArchivePlanLineMutation(sectionId: string): UseMutationResult<void, Error, string> {
+    const refreshPlan = useRefreshPlan();
+    return useMutation({
+        mutationKey: [...PLAN_LINE_UPDATE_MUTATION_KEY, sectionId],
+        mutationFn: (lineId: string) => client.archivePlanLine(lineId),
+        onSuccess: refreshPlan,
+    });
+}
+
 interface CreatePlanLineVariables {
     sectionId: string;
     payload: CreatePlanLinePayload;
 }
 
 export function useCreatePlanLineMutation(): UseMutationResult<PlanLine, Error, CreatePlanLineVariables> {
-    const queryClient = useQueryClient();
+    const refreshPlan = useRefreshPlan();
 
     return useMutation({
         mutationKey: PLAN_QUERY_KEY,
         mutationFn: ({ sectionId, payload }: CreatePlanLineVariables) => client.createPlanLine(sectionId, payload),
-        onSuccess: async () => {
-            await queryClient.invalidateQueries({ queryKey: PLAN_QUERY_KEY });
-        },
+        onSuccess: refreshPlan,
     });
 }
 
@@ -67,14 +91,12 @@ export function useIsPlanSectionSaving(sectionId: string): boolean {
 export function useUpdatePlanLineMutation(
     sectionId: string,
 ): UseMutationResult<PlanLine, Error, UpdatePlanLineVariables> {
-    const queryClient = useQueryClient();
+    const refreshPlan = useRefreshPlan();
 
     return useMutation({
         mutationKey: [...PLAN_LINE_UPDATE_MUTATION_KEY, sectionId],
         mutationFn: ({ lineId, payload }: UpdatePlanLineVariables) => client.updatePlanLine(lineId, payload),
-        onSuccess: async () => {
-            await queryClient.invalidateQueries({ queryKey: PLAN_QUERY_KEY });
-        },
+        onSuccess: refreshPlan,
     });
 }
 
@@ -88,26 +110,22 @@ interface SetPlanValueVariables extends PlanValueVariables {
 }
 
 export function useSetPlanValueMutation(sectionId: string): UseMutationResult<void, Error, SetPlanValueVariables> {
-    const queryClient = useQueryClient();
+    const refreshPlan = useRefreshPlan();
 
     return useMutation({
         mutationKey: [...PLAN_LINE_UPDATE_MUTATION_KEY, sectionId],
         mutationFn: ({ lineId, month, payload }: SetPlanValueVariables) => client.setPlanValue(lineId, month, payload),
-        onSuccess: async () => {
-            await queryClient.invalidateQueries({ queryKey: PLAN_QUERY_KEY });
-        },
+        onSuccess: refreshPlan,
     });
 }
 
 export function useDeletePlanValueMutation(sectionId: string): UseMutationResult<void, Error, PlanValueVariables> {
-    const queryClient = useQueryClient();
+    const refreshPlan = useRefreshPlan();
 
     return useMutation({
         mutationKey: [...PLAN_LINE_UPDATE_MUTATION_KEY, sectionId],
         mutationFn: ({ lineId, month }: PlanValueVariables) => client.deletePlanValue(lineId, month),
-        onSuccess: async () => {
-            await queryClient.invalidateQueries({ queryKey: PLAN_QUERY_KEY });
-        },
+        onSuccess: refreshPlan,
     });
 }
 
@@ -117,38 +135,22 @@ interface MovePlanLineVariables {
 }
 
 export function useMovePlanLineMutation(): UseMutationResult<PlanLine, Error, MovePlanLineVariables> {
-    const queryClient = useQueryClient();
+    const refreshPlan = useRefreshPlan();
 
     return useMutation({
         mutationKey: PLAN_QUERY_KEY,
         mutationFn: ({ lineId, payload }: MovePlanLineVariables) => client.movePlanLine(lineId, payload),
-        onSuccess: async () => {
-            await queryClient.invalidateQueries({ queryKey: PLAN_QUERY_KEY });
-        },
-    });
-}
-
-export function useDeletePlanLineMutation(): UseMutationResult<void, Error, string> {
-    const queryClient = useQueryClient();
-
-    return useMutation({
-        mutationKey: PLAN_QUERY_KEY,
-        mutationFn: (lineId: string) => client.deletePlanLine(lineId),
-        onSuccess: async () => {
-            await queryClient.invalidateQueries({ queryKey: PLAN_QUERY_KEY });
-        },
+        onSuccess: refreshPlan,
     });
 }
 
 export function useCreatePlanSectionMutation(): UseMutationResult<PlanSection, Error, CreatePlanSectionPayload> {
-    const queryClient = useQueryClient();
+    const refreshPlan = useRefreshPlan();
 
     return useMutation({
         mutationKey: PLAN_QUERY_KEY,
         mutationFn: async (payload: CreatePlanSectionPayload) => await client.createPlanSection(payload),
-        onSuccess: async () => {
-            await queryClient.invalidateQueries({ queryKey: PLAN_QUERY_KEY });
-        },
+        onSuccess: refreshPlan,
     });
 }
 
@@ -158,26 +160,22 @@ interface UpdatePlanSectionVariables {
 }
 
 export function useUpdatePlanSectionMutation(): UseMutationResult<PlanSection, Error, UpdatePlanSectionVariables> {
-    const queryClient = useQueryClient();
+    const refreshPlan = useRefreshPlan();
 
     return useMutation({
         mutationKey: PLAN_QUERY_KEY,
         mutationFn: async ({ sectionId, payload }: UpdatePlanSectionVariables) =>
             await client.updatePlanSection(sectionId, payload),
-        onSuccess: async () => {
-            await queryClient.invalidateQueries({ queryKey: PLAN_QUERY_KEY });
-        },
+        onSuccess: refreshPlan,
     });
 }
 
 export function useDeletePlanSectionMutation(): UseMutationResult<void, Error, string> {
-    const queryClient = useQueryClient();
+    const refreshPlan = useRefreshPlan();
 
     return useMutation({
         mutationKey: PLAN_QUERY_KEY,
         mutationFn: async (sectionId: string) => await client.deletePlanSection(sectionId),
-        onSuccess: async () => {
-            await queryClient.invalidateQueries({ queryKey: PLAN_QUERY_KEY });
-        },
+        onSuccess: refreshPlan,
     });
 }
